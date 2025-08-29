@@ -1,0 +1,33 @@
+
+# pipelines/posture-apply.yml
+trigger: none
+variables:
+  ADO_ORG_URL: 'https://dev.azure.com/Gwayaboy'
+  ADO_PROJECT: 'Projects'
+  TEAM_NAME: 'Agile Logistics'
+  TEAM_ADMIN_GROUP_NAME: 'Agile Logistics Team Admins'
+  TEAM_USER_UPNS: ''  # e.g., user1@contoso.com;user2@contoso.com
+  REMOVE_FROM_PROJECT_ADMINS_UPNS: ''
+  PIPELINE_IDS: ''              # optional; e.g., 12;34
+  SERVICE_CONNECTION_IDS: ''    # optional; GUIDs, e.g., 11111111-...;2222-...
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+- checkout: self
+- task: PowerShell@2
+  displayName: 'Ensure group and ACLs (idempotent)'
+  inputs:
+    targetType: filePath
+    filePath: 'scripts/ensure_group_and_acls.ps1'
+  env:
+    ADO_ORG_URL: $(ADO_ORG_URL)
+    ADO_PROJECT: $(ADO_PROJECT)
+    TEAM_NAME: $(TEAM_NAME)
+    TEAM_ADMIN_GROUP_NAME: $(TEAM_ADMIN_GROUP_NAME)
+    TEAM_USER_UPNS: $(TEAM_USER_UPNS)
+    REMOVE_FROM_PROJECT_ADMINS_UPNS: $(REMOVE_FROM_PROJECT_ADMINS_UPNS)
+    PIPELINE_IDS: $(PIPELINE_IDS)
+    SERVICE_CONNECTION_IDS: $(SERVICE_CONNECTION_IDS)
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)

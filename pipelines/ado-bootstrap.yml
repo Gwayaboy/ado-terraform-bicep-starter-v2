@@ -1,0 +1,73 @@
+
+# pipelines/ado-bootstrap.yml (same flow as v1)
+trigger: none
+variables:
+  ADO_ORG_URL: 'https://dev.azure.com/Gwayaboy'
+  ADO_PROJECT: 'Projects'
+  AZURE_RG: 'rg-ado-infra-weu'
+  AZURE_LOCATION: 'westeurope'
+  POOL_NAME: 'ado-pool-westeurope'
+  AZURE_SERVICE_CONNECTION: 'sc-azure-wif'
+  ENTRA_APP_CLIENT_ID: ''
+  AZURE_TENANT_ID: ''
+  AZURE_SUBSCRIPTION_ID: ''
+  AZURE_SUBSCRIPTION_NAME: ''
+  NEW_SC_NAME: 'sc-azure-wif-auto'
+
+stages:
+- stage: DeployPool
+  jobs:
+  - job: Bicep
+    pool: { vmImage: ubuntu-latest }
+    steps:
+    - task: AzureCLI@2
+      displayName: 'Deploy ado-pool.bicep'
+      inputs:
+        azureSubscription: $(AZURE_SERVICE_CONNECTION)
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -euo pipefail
+          az group create -n "$(AZURE_RG)" -l "$(AZURE_LOCATION)"
+          az deployment group create -g "$(AZURE_RG)" -f "bicep/ado-pool.bicep"             -p location="$(AZURE_LOCATION)" poolName="$(POOL_NAME)" adoOrgUrl="$(ADO_ORG_URL)" projects='["$(ADO_PROJECT)"]'
+- stage: ConfigureADO
+  dependsOn: DeployPool
+  jobs:
+  - job: Terraform
+    pool: { vmImage: ubuntu-latest }
+    steps:
+    - bash: echo "##vso[task.setvariable variable=AZDO_PERSONAL_ACCESS_TOKEN;issecret=true]$(System.AccessToken)"
+      displayName: 'Use System.AccessToken for provider'
+    - task: TerraformInstaller@1
+      inputs: { terraformVersion: '1.8.x' }
+    - task: TerraformTaskV4@4
+      displayName: 'Init'
+      inputs: { provider: 'azurerm', command: 'init', workingDirectory: '$(System.DefaultWorkingDirectory)/terraform' }
+    - task: TerraformTaskV4@4
+      displayName: 'Plan'
+      inputs: { provider: 'azurerm', command: 'plan', workingDirectory: '$(System.DefaultWorkingDirectory)/terraform' }
+      env: { AZDO_PERSONAL_ACCESS_TOKEN: $(AZDO_PERSONAL_ACCESS_TOKEN) }
+    - task: TerraformTaskV4@4
+      displayName: 'Apply'
+      inputs: { provider: 'azurerm', command: 'apply', commandOptions: '-auto-approve', workingDirectory: '$(System.DefaultWorkingDirectory)/terraform' }
+      env: { AZDO_PERSONAL_ACCESS_TOKEN: $(AZDO_PERSONAL_ACCESS_TOKEN) }
+  - job: CreateServiceConnection
+    dependsOn: Terraform
+    pool: { vmImage: ubuntu-latest }
+    steps:
+    - task: AzureCLI@2
+      displayName: 'Create & authorize WIF SC'
+      inputs:
+        azureSubscription: $(AZURE_SERVICE_CONNECTION)
+        scriptType: bash
+        scriptLocation: scriptPath
+        scriptPath: 'scripts/create_wif_service_connection.sh'
+      env:
+        ADO_ORG_URL: $(ADO_ORG_URL)
+        ADO_PROJECT: $(ADO_PROJECT)
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+        ENTRA_APP_CLIENT_ID: $(ENTRA_APP_CLIENT_ID)
+        AZURE_TENANT_ID: $(AZURE_TENANT_ID)
+        AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
+        AZURE_SUBSCRIPTION_NAME: $(AZURE_SUBSCRIPTION_NAME)
+        NEW_SC_NAME: $(NEW_SC_NAME)
